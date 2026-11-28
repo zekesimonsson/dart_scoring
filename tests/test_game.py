@@ -35,6 +35,16 @@ def test_turn_passes_after_three_darts():
     assert game.players[1].remaining == 496
 
 
+def test_next_player_is_up_as_soon_as_the_turn_is_over():
+    game = Game(["A", "B"])
+    game.throw(20, 1)
+    assert game.to_dict()["up_next"] == 0
+    game.throw(20, 1)
+    game.throw(20, 1)
+    assert game.to_dict()["up_next"] == 1
+    assert game.current == 0            # the finished turn stays on display
+
+
 def test_takeout_fills_the_turn_with_misses():
     game = Game(["A", "B"])
     game.throw(20, 1)

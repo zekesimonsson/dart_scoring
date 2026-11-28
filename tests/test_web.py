@@ -62,3 +62,27 @@ def test_a_capture_name_cannot_point_outside_the_capture_folder(server):
     with pytest.raises(urllib.error.HTTPError) as error:
         post(server, "/api/throw", {"segment": 20, "multiplier": 1, "capture": "../../etc"})
     assert error.value.code == 400
+
+
+def get(server, path):
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.server_address[1]}{path}", timeout=3) as response:
+        return json.loads(response.read())
+
+
+def test_a_detected_dart_keeps_its_position_for_the_board_drawing(server):
+    state = post(server, "/api/throw", {"x": 0.1, "y": -0.62, "capture": CAPTURE})
+    assert state["turn"][0]["position"] == [0.1, -0.62]
+    state = post(server, "/api/throw", {"segment": 20, "multiplier": 1})
+    assert state["turn"][1]["position"] is None
+
+
+def test_a_corrected_dart_loses_the_position_the_detector_got_wrong(server):
+    post(server, "/api/throw", {"x": 0.1, "y": -0.62, "capture": CAPTURE})
+    state = post(server, "/api/correct", {"index": 0, "segment": 20, "multiplier": 3})
+    assert state["turn"][0]["position"] is None
+
+
+def test_board_geometry_is_served_for_the_page(server):
+    board = get(server, "/api/board")
+    assert board["segments"][0] == 20
+    assert board["rings"]["triple_inner"] < board["rings"]["triple_outer"] < board["rings"]["double_inner"]

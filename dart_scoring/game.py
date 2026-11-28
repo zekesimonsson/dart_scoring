@@ -22,13 +22,16 @@ class Dart:
 
     `capture` names the detector's saved images of the dart (a folder in
     captures/), so a correction can be stored next to them; `corrected` marks
-    a dart whose value was fixed by hand.
+    a dart whose value was fixed by hand. `position` is where the detector saw
+    it, in normalized board coordinates (x, y), for drawing it on the board;
+    None for a dart entered or corrected by hand.
     """
 
     segment: int
     multiplier: int
     capture: str | None = field(default=None, compare=False)
     corrected: bool = field(default=False, compare=False)
+    position: tuple[float, float] | None = field(default=None, compare=False)
 
     @property
     def points(self) -> int:
@@ -47,14 +50,14 @@ class Dart:
 
 
 def make_dart(segment: int, multiplier: int, capture: str | None = None,
-              corrected: bool = False) -> Dart:
+              corrected: bool = False, position: tuple[float, float] | None = None) -> Dart:
     """Validate and build a Dart; raise ValueError for impossible throws."""
     if segment == 0 or multiplier == 0:
-        return Dart(0, 0, capture, corrected)
+        return Dart(0, 0, capture, corrected, position)
     if segment == 25 and multiplier in (1, 2):
-        return Dart(segment, multiplier, capture, corrected)
+        return Dart(segment, multiplier, capture, corrected, position)
     if 1 <= segment <= 20 and multiplier in (1, 2, 3):
-        return Dart(segment, multiplier, capture, corrected)
+        return Dart(segment, multiplier, capture, corrected, position)
     raise ValueError(f"Ogiltigt kast: segment {segment}, multiplikator {multiplier}")
 
 
@@ -112,11 +115,12 @@ class TurnGame:
 
     # --- actions -----------------------------------------------------------
 
-    def throw(self, segment: int, multiplier: int, capture: str | None = None) -> Dart:
+    def throw(self, segment: int, multiplier: int, capture: str | None = None,
+              position: tuple[float, float] | None = None) -> Dart:
         """Register a dart for the current player (advancing if their turn is over)."""
         if self.finished:
             raise ValueError("Spelet är slut – starta ett nytt spel")
-        dart = make_dart(segment, multiplier, capture)
+        dart = make_dart(segment, multiplier, capture, position=position)
         self._save()
         if self.turn_over:
             self._advance()
@@ -181,9 +185,11 @@ class TurnGame:
             "winners": list(self.winners),
             "message": self.message,
             "turn_over": self.turn_over,
+            "up_next": self._next_player() if self.turn_over and not self.finished else self.current,
             "turn": [{"label": d.label, "points": d.points, "segment": d.segment,
                       "multiplier": d.multiplier, "detected": d.capture is not None,
-                      "corrected": d.corrected} for d in self.turn],
+                      "corrected": d.corrected,
+                      "position": list(d.position) if d.position else None} for d in self.turn],
             "turn_summary": self.turn_summary(),
             "highlight": [] if self.turn_over else self.targets(self.current),
             "can_undo": bool(self._history),
@@ -249,17 +255,23 @@ class TurnGame:
         if note:
             labels.append(note)
         self.players[self.current].last_turn = labels
-        wrapped = False
-        for _ in range(len(self.players)):
-            self.current = (self.current + 1) % len(self.players)
-            wrapped = wrapped or self.current == 0
-            if self._in_game(self.current):
-                break
+        following = self._next_player()
+        wrapped = following <= self.current
+        self.current = following
         self.turn = []
         self.turn_ended = False
         self.message = ""
         self._turn_start = None
         self._new_turn(wrapped)
+
+    def _next_player(self) -> int:
+        """Index of the player who throws after the current one (skipping players out)."""
+        index = self.current
+        for _ in range(len(self.players)):
+            index = (index + 1) % len(self.players)
+            if self._in_game(index):
+                break
+        return index
 
     def _snapshot(self) -> dict:
         return copy.deepcopy({k: v for k, v in vars(self).items()

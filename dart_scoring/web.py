@@ -2,7 +2,8 @@
 Web scoreboard: a small HTTP server (standard library only) with a JSON API.
 
 GET  /                 scoreboard page
-GET  /api/state        current game as JSON
+GET  /api/state        current game as JSON (each dart of the turn with its detected position)
+GET  /api/board        ring boundaries and segment order, for drawing the board
 POST /api/new-game     {"game": "x01", "players": [...], "start_score": 501, "double_out": true};
                        game is x01, cricket, around_the_clock, shanghai or killer ("lives": 3)
 POST /api/throw        {"segment": 20, "multiplier": 3}  or  {"x": 0.0, "y": -0.6},
@@ -26,7 +27,15 @@ from pathlib import Path
 
 from dart_scoring.game import Game, TurnGame
 from dart_scoring.games import new_game
+from dart_scoring import scoring
 from dart_scoring.scoring import classify
+
+# The board as the page draws it: this board's ring boundaries (normalized,
+# as scored) and the segment order clockwise from the top.
+BOARD = {"segments": list(scoring.SEGMENTS),
+         "rings": {"bull": scoring.BULL_RADIUS, "outer_bull": scoring.OUTER_BULL_RADIUS,
+                   "triple_inner": scoring.TRIPLE_INNER, "triple_outer": scoring.TRIPLE_OUTER,
+                   "double_inner": scoring.DOUBLE_INNER, "double_outer": scoring.DOUBLE_OUTER}}
 
 STATIC_DIR = Path(__file__).parent / "static"
 CAPTURE_DIR = Path(__file__).resolve().parent.parent / "captures"
@@ -66,6 +75,8 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 state = self.server.game.to_dict()
             self._send_json(state)
+        elif path == "/api/board":
+            self._send_json(BOARD)
         else:
             self._send_json({"error": "Hittades inte"}, HTTPStatus.NOT_FOUND)
 
@@ -102,15 +113,17 @@ class DartRequestHandler(BaseHTTPRequestHandler):
                                     [str(name) for name in players], body)
 
     def _throw(self, body: dict) -> None:
+        position = None
         if "x" in body and "y" in body:
-            segment, multiplier = classify(float(body["x"]), float(body["y"]))
+            position = (float(body["x"]), float(body["y"]))
+            segment, multiplier = classify(*position)
         else:
             segment = int(body["segment"])
             multiplier = int(body.get("multiplier", 1))
         capture = body.get("capture")
         if capture is not None and not CAPTURE_NAME.fullmatch(str(capture)):
             raise ValueError("Ogiltigt namn på bildmapp")
-        self.server.game.throw(segment, multiplier, capture)
+        self.server.game.throw(segment, multiplier, capture, position)
 
     def _correct(self, body: dict) -> None:
         old, new = self.server.game.correct(int(body["index"]), int(body["segment"]),

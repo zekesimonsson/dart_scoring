@@ -72,6 +72,27 @@
   .hint { color: var(--muted); font-size: .8rem; width: 100%; }
   .pad.correcting { outline: 2px solid var(--gold); }
   .pad.correcting h2 { color: var(--gold); }
+  .turn-info { flex: 1; min-width: 240px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+
+  .board { width: 300px; height: 300px; max-width: 100%; flex: none; overflow: visible; }
+  .board .bed { stroke: #8a938f; stroke-width: .005; }
+  .board .bed.hit { animation: flash 1.4s ease-out; }
+  @keyframes flash { 0%, 35% { filter: brightness(2.4) saturate(1.3); } 100% { filter: none; } }
+  .board .num { fill: var(--muted); font-size: .11px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+  .board .dot { fill: var(--gold); stroke: #1d1600; stroke-width: .012; }
+  .board .old .dot { fill: #b9a25a; }
+  .board .dot-num { fill: #1d1600; font-size: .075px; font-weight: 800; text-anchor: middle; dominant-baseline: central; }
+  .board .land { animation: land .55s cubic-bezier(.2, .9, .3, 1.3); }
+  @keyframes land { 0% { transform: scale(4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+  .board .ripple { fill: none; stroke: var(--gold); stroke-width: .012; opacity: 0; }
+  .board .land .ripple { animation: ripple .9s ease-out .35s; }
+  .board .latest .pulse { fill: none; stroke: var(--gold); stroke-width: .01;
+    animation: ripple 2s ease-out infinite 1.2s; opacity: 0; }
+  @keyframes ripple { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(3.5); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    .board .land, .board .bed.hit, .board .ripple, .board .pulse { animation: none; }
+  }
+
   .turn .sum { margin-left: auto; font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 
   .pad { background: var(--panel); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 12px; }
@@ -127,10 +148,13 @@
   <section id="players" class="players"></section>
 
   <section class="turn">
-    <div class="who" id="turnWho"></div>
-    <div class="darts" id="turnDarts"></div>
-    <div class="sum" id="turnSum"></div>
-    <div class="hint">Fel värde? Klicka på pilen och välj rätt värde nedan.</div>
+    <svg id="board" class="board" viewBox="-1.3 -1.3 2.6 2.6" role="img" aria-label="Var pilarna i turen träffade"></svg>
+    <div class="turn-info">
+      <div class="who" id="turnWho"></div>
+      <div class="darts" id="turnDarts"></div>
+      <div class="sum" id="turnSum"></div>
+      <div class="hint">Fel värde? Klicka på pilen och välj rätt värde nedan.</div>
+    </div>
   </section>
 
   <section class="pad" id="pad">
@@ -228,18 +252,19 @@
     state = s;
     $("mode").textContent = s.title;
     const finished = s.winners.length > 0;
+    const thrower = s.up_next;
 
     const box = $("players");
     box.replaceChildren();
     s.players.forEach((p, i) => {
       const card = el("div", "player");
-      if (!finished && i === s.current) card.classList.add("active");
+      if (!finished && i === thrower) card.classList.add("active");
       if (s.winners.includes(i)) card.classList.add("winner");
       if (p.out) card.classList.add("out");
       const name = el("div", "name");
       name.append(el("span", "", p.name));
       if (s.winners.includes(i)) name.append(el("span", "", "🏆"));
-      else if (!finished && i === s.current) name.append(el("span", "arrow", "● kastar"));
+      else if (!finished && i === thrower) name.append(el("span", "arrow", s.turn_over ? "● på tur" : "● kastar"));
       else if (p.killer) name.append(el("span", "badge", "KILLER"));
       card.append(name, el("div", "remaining", p.big));
       if (p.caption) card.append(el("div", "caption", p.caption));
@@ -291,6 +316,7 @@
     }
     updatePadMode();
     $("turnSum").textContent = s.turn_summary;
+    drawHits(s);
 
     const over = finished && correcting === null;
     document.querySelectorAll("#numbers button").forEach(b => {
@@ -424,7 +450,120 @@
     }
   }
 
+  // --- the board showing where the darts of the turn landed ---------------
+
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  let board = null;         // geometry from /api/board
+  let seenDarts = null;     // darts already drawn, so only a new one animates
+
+  function svg(tag, attrs = {}, cls) {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    if (cls) e.setAttribute("class", cls);
+    return e;
+  }
+
+  // Board coordinates: radius 1 = outer edge of the double ring, y down, 20 at the top.
+  function polar(r, degrees) {
+    const a = degrees * Math.PI / 180;
+    return [r * Math.sin(a), -r * Math.cos(a)];
+  }
+
+  function bed(r0, r1, a0, a1) {
+    const [x0, y0] = polar(r1, a0), [x1, y1] = polar(r1, a1);
+    const [x2, y2] = polar(r0, a1), [x3, y3] = polar(r0, a0);
+    return `M${x0} ${y0}A${r1} ${r1} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r0} ${r0} 0 0 0 ${x3} ${y3}Z`;
+  }
+
+  function drawBoard() {
+    const R = board.rings, root = $("board");
+    root.replaceChildren(svg("circle", { r: 1.27, fill: "#0b0d0c" }));
+    const bands = [[R.double_inner, R.double_outer, 2], [R.triple_outer, R.double_inner, 1],
+                   [R.triple_inner, R.triple_outer, 3], [R.outer_bull, R.triple_inner, 1]];
+    board.segments.forEach((seg, i) => {
+      const dark = i % 2 === 0;
+      bands.forEach(([r0, r1, m]) => {
+        const fill = m === 1 ? (dark ? "#1c1c1c" : "#e6d8b8") : (dark ? "#c8352d" : "#23864f");
+        const path = svg("path", { d: bed(r0, r1, i * 18 - 9, i * 18 + 9), fill }, "bed");
+        path.dataset.seg = seg;
+        path.dataset.m = m;
+        root.append(path);
+      });
+      const [x, y] = polar(1.14, i * 18);
+      root.append(Object.assign(svg("text", { x, y }, "num"), { textContent: seg }));
+    });
+    [[R.outer_bull, "#23864f", 1], [R.bull, "#c8352d", 2]].forEach(([r, fill, m]) => {
+      const c = svg("circle", { r, fill }, "bed");
+      c.dataset.seg = 25;
+      c.dataset.m = m;
+      root.append(c);
+    });
+    root.append(svg("g", { id: "hits" }));
+  }
+
+  // Where to draw a dart: where the detector saw it, else the middle of its bed.
+  function spot(d, i) {
+    if (d.position) {
+      const [x, y] = d.position, r = Math.hypot(x, y), max = 1.22;
+      return r > max ? [x * max / r, y * max / r] : [x, y];
+    }
+    if (d.multiplier === 0) return null;
+    const R = board.rings;
+    if (d.segment === 25) {
+      return d.multiplier === 2 ? polar(R.bull * 0.5, i * 120)
+                                : polar((R.bull + R.outer_bull) / 2, i * 120);
+    }
+    const r = { 1: (R.triple_outer + R.double_inner) / 2, 2: (R.double_inner + R.double_outer) / 2,
+                3: (R.triple_inner + R.triple_outer) / 2 }[d.multiplier];
+    return polar(r, board.segments.indexOf(d.segment) * 18 + (i - 1) * 4);
+  }
+
+  function drawHits(s) {
+    const hits = $("hits");
+    if (!board || !hits) return;
+    const player = s.players[s.current];
+    const first = player.darts_thrown - s.turn.length;
+    const keys = s.turn.map(d => `${s.current}|${first}|${d.label}|${d.position}`);
+    const fresh = seenDarts === null ? new Set() : new Set(keys.filter((k, i) => !seenDarts.has(`${k}|${i}`)));
+    seenDarts = new Set(keys.map((k, i) => `${k}|${i}`));
+
+    hits.replaceChildren();
+    s.turn.forEach((d, i) => {
+      const at = spot(d, i);
+      if (!at) return;
+      const latest = i === s.turn.length - 1;
+      const outer = svg("g", { transform: `translate(${at[0]} ${at[1]})` }, latest ? "latest" : "old");
+      const inner = svg("g", {}, fresh.has(keys[i]) ? "land" : "");
+      inner.append(svg("circle", { r: 0.065 }, "ripple"));
+      if (latest) inner.append(svg("circle", { r: 0.065 }, "pulse"));
+      inner.append(svg("circle", { r: 0.065 }, "dot"));
+      inner.append(Object.assign(svg("text", {}, "dot-num"), { textContent: i + 1 }));
+      outer.append(inner);
+      hits.append(outer);
+      if (fresh.has(keys[i]) && d.multiplier > 0) flashBed(d);
+    });
+  }
+
+  function flashBed(d) {
+    document.querySelectorAll(`#board .bed[data-seg="${d.segment}"][data-m="${d.multiplier}"]`).forEach(b => {
+      b.classList.remove("hit");
+      void b.getBoundingClientRect();   // restart the animation
+      b.classList.add("hit");
+    });
+  }
+
+  async function loadBoard() {
+    try {
+      board = await api("/api/board");
+      drawBoard();
+      if (state) drawHits(state);
+    } catch {
+      setTimeout(loadBoard, 2000);
+    }
+  }
+
   buildPad();
+  loadBoard();
   poll();
   setInterval(poll, 1000);
 </script>

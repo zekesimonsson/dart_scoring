@@ -189,6 +189,7 @@ def test_killer_players_who_are_out_are_skipped():
     assert game.to_dict()["players"][1]["out"]
     game.throw(0, 0)
     game.throw(0, 0)
+    assert game.to_dict()["up_next"] == 2
     game.throw(3, 1)                    # next turn is C's, not B's
     assert game.current == 2
 
