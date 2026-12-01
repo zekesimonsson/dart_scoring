@@ -616,6 +616,21 @@
   try { soundOn = localStorage.getItem("sound") === "on"; } catch {}
   const canSpeak = "speechSynthesis" in window;
 
+  // Clips made with Piper (make_sounds.py); the browser's own voice says a missing one.
+  const clips = {};
+  let playing = Promise.resolve();
+
+  function play(name, text) {
+    if (!soundOn) return;
+    playing = playing.then(() => new Promise(done => {
+      const audio = clips[name] || (clips[name] = new Audio(`/sounds/${name}.mp3`));
+      audio.currentTime = 0;
+      audio.onended = done;
+      audio.onerror = () => { say(text); done(); };
+      audio.play().catch(() => { say(text); done(); });
+    }));
+  }
+
   function say(text) {
     if (!soundOn || !canSpeak) return;
     const u = new SpeechSynthesisUtterance(text);
@@ -633,15 +648,15 @@
     let fresh = [];
     if (s.current === prev.current && s.turn.length > prev.turn.length) fresh = s.turn.slice(prev.turn.length);
     else if (s.current !== prev.current && s.players.length === prev.players.length) fresh = s.turn;
-    fresh.forEach(d => { if (d.label === "Bull") say("Bullseye!"); });
+    fresh.forEach(d => { if (d.label === "Bull") play("bullseye", "Bullseye!"); });
 
     const turnEnded = s.turn_over && fresh.length > 0;
     if (!turnEnded) return;
-    if (s.winners.length) say("Game shot!");
-    else if (s.bust) say("Bust!");
+    if (s.winners.length) play("game_shot", "Game shot!");
+    else if (s.bust) play("bust", "Bust!");
     else if (s.game === "x01") {
       const points = s.turn_points;
-      say(points === 0 ? "No score" : points === 180 ? "One hundred and eighty!" : String(points));
+      play(`score_${points}`, points === 0 ? "No score" : String(points));
     }
   }
 
@@ -651,15 +666,11 @@
   }
 
   $("soundBtn").onclick = () => {
-    if (!canSpeak) {
-      $("error").textContent = "Webbläsaren kan inte läsa upp text";
-      return;
-    }
     soundOn = !soundOn;
     try { localStorage.setItem("sound", soundOn ? "on" : "off"); } catch {}
     showSound();
-    if (soundOn) say("Game on!");   // a click lets the browser speak from now on
-    else speechSynthesis.cancel();
+    if (soundOn) play("game_on", "Game on!");   // a click lets the browser play sound from now on
+    else if (canSpeak) speechSynthesis.cancel();
   };
   if (canSpeak) speechSynthesis.getVoices();   // starts loading the voices
   showSound();

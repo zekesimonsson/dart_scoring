@@ -111,3 +111,12 @@ def test_the_page_can_see_and_restart_the_detection(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_caller_clips_are_served_and_names_cannot_leave_the_folder(server):
+    port = server.server_address[1]
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/sounds/bullseye.mp3", timeout=3) as response:
+        assert response.headers["Content-Type"] == "audio/mpeg"
+    for path in ("/sounds/nothing_here.mp3", "/sounds/..%2Fweb.mp3"):
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3)

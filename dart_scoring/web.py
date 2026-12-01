@@ -3,6 +3,7 @@ Web scoreboard: a small HTTP server (standard library only) with a JSON API.
 
 GET  /                 scoreboard page
 GET  /api/state        current game as JSON (each dart of the turn with its detected position)
+GET  /sounds/NAME.mp3   the caller's clips (make_sounds.py)
 GET  /api/board        ring boundaries and segment order, for drawing the board
 GET  /api/detector     {"status": "active" | "inactive" | "failed" | ...}: the detection service
 POST /api/detector/restart   (re)start the detection; the board must be empty
@@ -44,6 +45,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 CAPTURE_DIR = Path(__file__).resolve().parent.parent / "captures"
 CAPTURE_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9]{3,}-dart")
 MAX_BODY = 64 * 1024
+SOUND_NAME = re.compile(r"/sounds/([a-z0-9_]+)\.mp3")
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +82,12 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 state = self.server.game.to_dict()
             self._send_json(state)
+        elif SOUND_NAME.fullmatch(path):
+            clip = STATIC_DIR / "sounds" / f"{SOUND_NAME.fullmatch(path).group(1)}.mp3"
+            if clip.is_file():
+                self._send_file(clip, "audio/mpeg", cache=True)
+            else:
+                self._send_json({"error": "Hittades inte"}, HTTPStatus.NOT_FOUND)
         elif path == "/api/board":
             self._send_json(BOARD)
         elif path == "/api/detector":
@@ -182,10 +190,12 @@ class DartRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _send_file(self, path: Path, content_type: str):
+    def _send_file(self, path: Path, content_type: str, cache: bool = False):
         payload = path.read_bytes()
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
+        if cache:
+            self.send_header("Cache-Control", "max-age=86400")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
