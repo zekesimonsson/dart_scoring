@@ -145,6 +145,7 @@
       <div class="mode"><span id="dot" class="status-dot"></span><span id="mode">Ansluter…</span></div>
     </div>
     <div class="actions">
+      <button id="soundBtn" class="detect" title="Utropare: säger bullseye, omgångens poäng, bust och vinst">🔇 Ljud av</button>
       <button id="detectBtn" class="detect" title="Starta om pilavkänningen (tavlan ska vara tom)">
         <span class="status-dot"></span><span id="detectText">Avkänning …</span></button>
       <button id="newGameBtn" class="primary">Nytt spel</button>
@@ -257,7 +258,9 @@
   const MARK_SYMBOLS = ["", "/", "✕", "Ⓧ"];
 
   function render(s) {
+    const previous = state;
     state = s;
+    announce(previous, s);
     $("mode").textContent = s.title;
     const finished = s.winners.length > 0;
     const thrower = s.up_next;
@@ -606,6 +609,60 @@
       btn.disabled = false;
     }
   };
+
+  // --- caller: speaks bullseye, the turn's score, bust and game shot ----------
+
+  let soundOn = false;
+  try { soundOn = localStorage.getItem("sound") === "on"; } catch {}
+  const canSpeak = "speechSynthesis" in window;
+
+  function say(text) {
+    if (!soundOn || !canSpeak) return;
+    const u = new SpeechSynthesisUtterance(text);
+    const voices = speechSynthesis.getVoices();
+    const voice = voices.find(v => v.lang === "en-GB") || voices.find(v => v.lang.startsWith("en"));
+    if (voice) u.voice = voice;
+    u.lang = voice ? voice.lang : "en-GB";
+    u.rate = 0.95;
+    speechSynthesis.speak(u);
+  }
+
+  // Only what changed since the last state is called, so a page opened mid-game stays quiet.
+  function announce(prev, s) {
+    if (!soundOn || !prev || prev === s || prev.game !== s.game) return;
+    let fresh = [];
+    if (s.current === prev.current && s.turn.length > prev.turn.length) fresh = s.turn.slice(prev.turn.length);
+    else if (s.current !== prev.current && s.players.length === prev.players.length) fresh = s.turn;
+    fresh.forEach(d => { if (d.label === "Bull") say("Bullseye!"); });
+
+    const turnEnded = s.turn_over && fresh.length > 0;
+    if (!turnEnded) return;
+    if (s.winners.length) say("Game shot!");
+    else if (s.bust) say("Bust!");
+    else if (s.game === "x01") {
+      const points = s.turn_points;
+      say(points === 0 ? "No score" : points === 180 ? "One hundred and eighty!" : String(points));
+    }
+  }
+
+  function showSound() {
+    $("soundBtn").textContent = soundOn ? "🔊 Ljud på" : "🔇 Ljud av";
+    $("soundBtn").classList.toggle("on", soundOn);
+  }
+
+  $("soundBtn").onclick = () => {
+    if (!canSpeak) {
+      $("error").textContent = "Webbläsaren kan inte läsa upp text";
+      return;
+    }
+    soundOn = !soundOn;
+    try { localStorage.setItem("sound", soundOn ? "on" : "off"); } catch {}
+    showSound();
+    if (soundOn) say("Game on!");   // a click lets the browser speak from now on
+    else speechSynthesis.cancel();
+  };
+  if (canSpeak) speechSynthesis.getVoices();   // starts loading the voices
+  showSound();
 
   buildPad();
   loadBoard();
