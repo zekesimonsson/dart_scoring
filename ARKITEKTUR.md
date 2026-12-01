@@ -71,7 +71,7 @@ tmux attach -t dart
 
 Koppla loss utan att stänga: `Ctrl+b` sedan `d`.
 
-**Efter omstart av Pi:n** startar både resultattavlan och tmux-sessionen `dart` med Claude Code (`claude -c`, fortsätter senaste konversationen) av sig själva. Det är bara att ansluta som vanligt. Det som kördes i terminalen (t.ex. `detect.py`) startas inte om.
+**Efter omstart av Pi:n** startar både resultattavlan och tmux-sessionen `dart` med Claude Code (`claude -c`, fortsätter senaste konversationen) av sig själva. Det är bara att ansluta som vanligt. Pilavkänningen (`detect.py --save`) startar också, som systemd-användartjänsten `dart-detect`. Tavlan ska då vara tom och LED-ringen tänd. Annars, eller om avkänningen strular, startas den om med knappen "Avkänning" på resultattavlan, eller med `systemctl --user restart dart-detect`. Stoppa den (`systemctl --user stop dart-detect`) innan `calibrate.py` körs, eftersom båda behöver kamerorna. Logg: `logs/detect.log`.
 
 Om sessionen saknas eller Claude har avslutats:
 

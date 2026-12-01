@@ -234,6 +234,7 @@ Gemensamt för alla spel (`TurnGame`):
 - `takeout()`: har turen påbörjats men inte avslutats fylls den upp med missar (pilar som missade tavlan syns aldrig för avkänningen). Turen visas tills nästa pil kastas.
 - `correct()`: ändrar en pil i turen som visas. Spelet återställs till läget när turen började och turens pilar räknas om. För en avkänd pil skriver servern `truth.json` (rätt värde och vad avkänningen sa) i pilens mapp under `captures/`, om `detect.py` körs med `--save`.
 - `undo()`: återställer en kopia av hela spelet från före senaste åtgärden.
+- Pilavkänningen körs som systemd-användartjänsten `dart-detect` och startar vid uppstart. Resultattavlan visar om den är igång och kan starta om den (`/api/detector`, `/api/detector/restart`, `detector_service.py`).
 - Resultattavlan markerar nästa spelare (`up_next`) så fort en tur är slut, medan den avslutade turen fortfarande visas och kan rättas.
 - Varje pil sparar sin avkända position (`Dart.position`). Sidan ritar tavlan med turens pilar där de satt; manuellt inmatade eller rättade pilar ritas mitt i sitt fält. Tavlans ringar hämtas från `/api/board`, så ritningen följer `RING_EDGES_MM`.
 

@@ -29,6 +29,12 @@
   .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
     background: var(--green); margin-right: 6px; vertical-align: middle; }
   .status-dot.offline { background: var(--red); }
+  .detect { padding: 10px 14px; border-radius: 10px; background: var(--panel-2); font-weight: 600; }
+  .detect .status-dot { background: var(--muted); }
+  .detect.on .status-dot { background: var(--green); }
+  .detect.off { box-shadow: inset 0 0 0 2px var(--red); }
+  .detect.off .status-dot { background: var(--red); }
+  .detect:disabled { opacity: .6; cursor: progress; }
 
   .banner { padding: 14px 18px; border-radius: var(--radius); font-weight: 700; font-size: 1.2rem; text-align: center; }
   .banner.win { background: var(--gold); color: #1d1600; }
@@ -139,6 +145,8 @@
       <div class="mode"><span id="dot" class="status-dot"></span><span id="mode">Ansluter…</span></div>
     </div>
     <div class="actions">
+      <button id="detectBtn" class="detect" title="Starta om pilavkänningen (tavlan ska vara tom)">
+        <span class="status-dot"></span><span id="detectText">Avkänning …</span></button>
       <button id="newGameBtn" class="primary">Nytt spel</button>
     </div>
   </header>
@@ -562,8 +570,47 @@
     }
   }
 
+  // --- the detection service (detect.py) -----------------------------------
+
+  const DETECT_TEXT = { active: "Avkänning igång", activating: "Avkänning startar…",
+                        deactivating: "Avkänning stoppas…", inactive: "Avkänning av – starta",
+                        failed: "Avkänning kraschade – starta" };
+
+  function showDetector(status) {
+    const btn = $("detectBtn");
+    btn.classList.toggle("on", status === "active");
+    btn.classList.toggle("off", status === "inactive" || status === "failed");
+    $("detectText").textContent = DETECT_TEXT[status] || "Avkänning okänd";
+  }
+
+  async function pollDetector() {
+    try {
+      showDetector((await api("/api/detector")).status);
+    } catch {
+      showDetector("unknown");
+    }
+  }
+
+  $("detectBtn").onclick = async () => {
+    if (!confirm("Starta om pilavkänningen?\n\nTavlan ska vara tom och LED-ringen tänd, "
+                 + "den tar bilden av den tomma tavlan när den startar.")) return;
+    const btn = $("detectBtn");
+    btn.disabled = true;
+    $("detectText").textContent = "Startar om…";
+    $("error").textContent = "";
+    try {
+      showDetector((await api("/api/detector/restart", {})).status);
+    } catch (e) {
+      $("error").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
   buildPad();
   loadBoard();
+  pollDetector();
+  setInterval(pollDetector, 3000);
   poll();
   setInterval(poll, 1000);
 </script>

@@ -4,6 +4,8 @@ Web scoreboard: a small HTTP server (standard library only) with a JSON API.
 GET  /                 scoreboard page
 GET  /api/state        current game as JSON (each dart of the turn with its detected position)
 GET  /api/board        ring boundaries and segment order, for drawing the board
+GET  /api/detector     {"status": "active" | "inactive" | "failed" | ...}: the detection service
+POST /api/detector/restart   (re)start the detection; the board must be empty
 POST /api/new-game     {"game": "x01", "players": [...], "start_score": 501, "double_out": true};
                        game is x01, cricket, around_the_clock, shanghai or killer ("lives": 3)
 POST /api/throw        {"segment": 20, "multiplier": 3}  or  {"x": 0.0, "y": -0.6},
@@ -28,6 +30,7 @@ from pathlib import Path
 from dart_scoring.game import Game, TurnGame
 from dart_scoring.games import new_game
 from dart_scoring import scoring
+from dart_scoring.detector_service import DetectorService
 from dart_scoring.scoring import classify
 
 # The board as the page draws it: this board's ring boundaries (normalized,
@@ -50,11 +53,13 @@ class DartServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address, game: TurnGame | None = None, capture_dir: Path = CAPTURE_DIR):
+    def __init__(self, address, game: TurnGame | None = None, capture_dir: Path = CAPTURE_DIR,
+                 detector: DetectorService | None = None):
         super().__init__(address, DartRequestHandler)
         self.lock = threading.Lock()
         self.game = game or Game(["Spelare 1", "Spelare 2"])
         self.capture_dir = capture_dir
+        self.detector = detector or DetectorService()
 
     def handle_error(self, request, client_address):
         """Log unexpected exceptions from request handlers."""
@@ -77,6 +82,8 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             self._send_json(state)
         elif path == "/api/board":
             self._send_json(BOARD)
+        elif path == "/api/detector":
+            self._send_json({"status": self.server.detector.status()})
         else:
             self._send_json({"error": "Hittades inte"}, HTTPStatus.NOT_FOUND)
 
@@ -90,7 +97,16 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             "/api/next": lambda _body: self.server.game.next_player(),
             "/api/undo": lambda _body: self.server.game.undo(),
         }
-        action = actions.get(self.path.split("?", 1)[0])
+        path = self.path.split("?", 1)[0]
+        if path == "/api/detector/restart":
+            try:
+                self.server.detector.restart()
+            except ValueError as error:
+                self._send_json({"error": str(error)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            self._send_json({"status": self.server.detector.status()})
+            return
+        action = actions.get(path)
         if action is None:
             self._send_json({"error": "Hittades inte"}, HTTPStatus.NOT_FOUND)
             return

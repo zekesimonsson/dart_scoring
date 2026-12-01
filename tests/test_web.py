@@ -18,7 +18,7 @@ CAPTURE = "20261113-213827-026-dart"
 @pytest.fixture(name="server")
 def fixture_server(tmp_path):
     (tmp_path / CAPTURE).mkdir()
-    server = DartServer(("127.0.0.1", 0), Game(["A", "B"]), capture_dir=tmp_path)
+    server = DartServer(("127.0.0.1", 0), Game(["A", "B"]), capture_dir=tmp_path, detector=FakeDetector())
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
@@ -86,3 +86,28 @@ def test_board_geometry_is_served_for_the_page(server):
     board = get(server, "/api/board")
     assert board["segments"][0] == 20
     assert board["rings"]["triple_inner"] < board["rings"]["triple_outer"] < board["rings"]["double_inner"]
+
+
+class FakeDetector:
+    """Stands in for the systemd detection service."""
+
+    def __init__(self):
+        self.running = False
+
+    def status(self):
+        return "active" if self.running else "inactive"
+
+    def restart(self):
+        self.running = True
+
+
+def test_the_page_can_see_and_restart_the_detection(tmp_path):
+    detector = FakeDetector()
+    server = DartServer(("127.0.0.1", 0), Game(["A"]), capture_dir=tmp_path, detector=detector)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert get(server, "/api/detector") == {"status": "inactive"}
+        assert post(server, "/api/detector/restart", {}) == {"status": "active"}
+    finally:
+        server.shutdown()
+        server.server_close()

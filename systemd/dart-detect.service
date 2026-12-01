@@ -1,0 +1,31 @@
+# Dart detection (detect.py --save) as a systemd user service for the "pi" user,
+# started at boot after the scoreboard. The board must be empty and the LED ring
+# on when it starts: it takes the empty board then. The scoreboard page has a
+# button that restarts it (POST /api/detector/restart).
+#
+# Install (no sudo needed, linger is already enabled for pi):
+#   cp systemd/dart-detect.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now dart-detect
+#
+# It holds all cameras: stop it before running calibrate.py or test_cameras.py
+#   systemctl --user stop dart-detect
+#
+# Logs:  tail -f ~/dart_scoring/logs/detect.log
+
+[Unit]
+Description=Dart detection
+After=dart-scoreboard.service
+
+[Service]
+WorkingDirectory=%h/dart_scoring
+ExecStart=/usr/bin/python3 detect.py --save
+Environment=PYTHONUNBUFFERED=1
+# Ctrl+C rather than SIGTERM, so detect.py closes the cameras cleanly
+KillSignal=SIGINT
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
