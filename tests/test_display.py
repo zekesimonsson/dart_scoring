@@ -2,7 +2,10 @@
 # Test names describe the behaviour under test.
 # pylint: disable=missing-function-docstring
 
-from dart_scoring.display import display_state
+import json
+import time
+
+from dart_scoring.display import Display, display_state
 from dart_scoring.game import Game
 from dart_scoring.games import new_game
 
@@ -53,3 +56,41 @@ def test_killer_shows_number_and_lives_in_ascii():
 def test_at_most_six_players():
     game = Game([f"P{i}" for i in range(8)])
     assert len(display_state(game.to_dict())["players"]) == 6
+
+
+class FakeClient:
+    """Records what would be published to the broker."""
+
+    def __init__(self):
+        self.sent = []
+
+    def publish(self, topic, payload, qos, retain):  # pylint: disable=unused-argument
+        self.sent.append((payload, retain))
+
+
+def test_a_new_dart_is_shown_large_then_the_game_comes_back(monkeypatch):
+    monkeypatch.setattr("dart_scoring.display.FLASH_SECONDS", 0.05)
+    client = FakeClient()
+    display = Display(client=client)
+    game = Game(["Johan", "Anna"])
+    display.update(game.to_dict())
+    game.throw(20, 3)
+    display.update(game.to_dict())
+    assert client.sent[-1] == ("T20", False)
+    time.sleep(0.2)
+    assert json.loads(client.sent[-1][0])["darts"] == ["T20"] and client.sent[-1][1]
+
+
+def test_an_unchanged_game_is_not_sent_again_and_a_takeout_is_not_shown_large():
+    client = FakeClient()
+    display = Display(client=client)
+    game = Game(["Johan", "Anna"])
+    display.update(game.to_dict())
+    display.update(game.to_dict())
+    assert len(client.sent) == 1
+    game.throw(20, 1)
+    display = Display(client=client)       # starts without knowing the dart count
+    display.update(game.to_dict())
+    game.takeout()                         # two misses at once
+    display.update(game.to_dict())
+    assert all(retain for _, retain in client.sent)
