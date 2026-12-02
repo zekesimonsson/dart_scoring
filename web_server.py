@@ -5,6 +5,7 @@ import logging
 import logging.handlers
 from pathlib import Path
 
+from dart_scoring.display import DEFAULT_HOST
 from dart_scoring.web import serve
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -29,9 +30,11 @@ def main():
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--log-file",
                         help="also log to this file (rotated at 1 MB, 3 backups)")
+    parser.add_argument("--mqtt-host", default=DEFAULT_HOST,
+                        help="MQTT broker for the ESP32 display, '' for none (default: %(default)s)")
     args = parser.parse_args()
     setup_logging(args.log_file)
-    serve(args.host, args.port)
+    serve(args.host, args.port, args.mqtt_host or None)
 
 
 if __name__ == "__main__":

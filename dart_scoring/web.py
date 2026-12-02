@@ -32,6 +32,7 @@ from dart_scoring.game import Game, TurnGame
 from dart_scoring.games import new_game
 from dart_scoring import scoring
 from dart_scoring.detector_service import DetectorService
+from dart_scoring.display import Display
 from dart_scoring.scoring import classify
 
 # The board as the page draws it: this board's ring boundaries (normalized,
@@ -56,12 +57,22 @@ class DartServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, game: TurnGame | None = None, capture_dir: Path = CAPTURE_DIR,
-                 detector: DetectorService | None = None):
+                 detector: DetectorService | None = None, display: Display | None = None):
         super().__init__(address, DartRequestHandler)
         self.lock = threading.Lock()
         self.game = game or Game(["Spelare 1", "Spelare 2"])
         self.capture_dir = capture_dir
         self.detector = detector or DetectorService()
+        self.display = display   # the ESP32 display over MQTT, if any
+        self.show()
+
+    def show(self) -> None:
+        """Send the game to the display (call with the game as it is now)."""
+        if self.display is not None:
+            try:
+                self.display.update(self.game.to_dict())
+            except Exception:  # pylint: disable=broad-except
+                log.exception("Kunde inte skicka spelet till displayen")
 
     def handle_error(self, request, client_address):
         """Log unexpected exceptions from request handlers."""
@@ -124,6 +135,7 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 action(body)
                 state = self.server.game.to_dict()
+                self.server.show()
         except (ValueError, TypeError, KeyError) as error:
             self._send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
             return
@@ -206,12 +218,15 @@ class DartRequestHandler(BaseHTTPRequestHandler):
             log.info("%s %s", self.address_string(), format % args)
 
 
-def serve(host: str = "0.0.0.0", port: int = 8000) -> None:
-    """Run the scoreboard server until interrupted."""
-    with DartServer((host, port)) as server:
+def serve(host: str = "0.0.0.0", port: int = 8000, mqtt_host: str | None = None) -> None:
+    """Run the scoreboard server until interrupted; with mqtt_host, also feed the display."""
+    display = Display(mqtt_host) if mqtt_host else None
+    with DartServer((host, port), display=display) as server:
         log.info("Resultattavla på http://%s:%d/", host, port)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         log.info("Servern stoppad")
+    if display is not None:
+        display.close()
