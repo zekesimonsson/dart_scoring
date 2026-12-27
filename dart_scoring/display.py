@@ -17,7 +17,7 @@ import json
 import logging
 import threading
 
-DEFAULT_HOST = "dartpi.local"
+DEFAULT_HOST = "mqtt.local"
 DEFAULT_PORT = 1883
 TOPIC = "dart/display"
 MAX_PLAYERS = 6   # the display shows at most this many
