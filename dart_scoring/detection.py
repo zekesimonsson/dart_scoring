@@ -105,6 +105,11 @@ TIP_AGREE_MM = 5
 # Only offered when one of them scores; a hand at the edge is all misses.
 GUESS_MM = 3
 MAX_GUESSES = 3
+# A dart placed from visible tips alone (no line intersection: the cameras saw
+# it from opposite sides, or one was blocked) is only as good as the
+# calibration, ~0.7 mm. Within WIRE_GUESS_MM of a wire it is asked about too
+# (T13 scored as 13, 0.7 mm outside the treble wire, 2026-12-28).
+WIRE_GUESS_MM = 1.5
 # A dart found this soon after the previous one and this close to it is the
 # same dart still settling (it wobbles after impact), not a new throw
 DUPLICATE_SECONDS = 1.5
@@ -479,19 +484,19 @@ def label(segment: int, multiplier: int) -> str:
     return {1: "", 2: "D", 3: "T"}[multiplier] + str(segment)
 
 
-def guesses(point: np.ndarray) -> list[tuple[int, int]]:
+def guesses(point: np.ndarray, mm: float = GUESS_MM) -> list[tuple[int, int]]:
     """
-    Beds a dart located at `point` (normalized) may be in: the one there,
-    then those within GUESS_MM radially (inward first) or sideways, scoring
-    beds before a miss (the located tip tends to be too far out). Empty when
-    none of them scores.
+    Beds a dart located at `point` (normalized) may be in: the one `mm`
+    further in first (a tip located from visible ends alone tends to be too
+    far out: the thin point is hidden), then the one there, then those `mm`
+    out or sideways; scoring beds before a miss. Empty when none of them scores.
     """
     radius = float(np.linalg.norm(point))
     outward = point / radius if radius > 1e-9 else np.array([0.0, -1.0])
     sideways = np.array([-outward[1], outward[0]])
-    step = GUESS_MM / calibration.BOARD_RADIUS_MM
+    step = mm / calibration.BOARD_RADIUS_MM
     found = []
-    for offset in (0 * outward, -step * outward, step * outward, step * sideways, -step * sideways):
+    for offset in (-step * outward, 0 * outward, step * outward, step * sideways, -step * sideways):
         bed = classify(*(point + offset))
         if bed[1] == 0:
             bed = (0, 0)
@@ -522,6 +527,9 @@ class Event:
     # player can pick from, most likely first, and where it was seen
     guesses: list = field(default_factory=list)
     guess_point: tuple | None = None
+    # What it would have scored without asking: the bed at the located point,
+    # or None when it would not have counted the dart at all
+    detected: tuple | None = None
 
     def describe(self) -> str:
         """Short human-readable summary."""
@@ -732,13 +740,21 @@ class Detector:
             event.guesses = guesses(point)
             if event.guesses:
                 event.guess_point = (float(point[0]), float(point[1]))
-            return accept("unclear")
+            return accept("unclear")  # would not have counted: event.detected stays None
         now = self.last_event_time
         if (self.last_dart is not None and now - self.last_dart[0] < DUPLICATE_SECONDS
                 and np.linalg.norm(point - self.last_dart[1]) * calibration.BOARD_RADIUS_MM
                 < DUPLICATE_MM):
             return accept("duplicate")
         self.last_dart = (now, point)
+        if method.startswith("spets"):
+            near_wire = guesses(point, WIRE_GUESS_MM)
+            if len(near_wire) > 1:
+                event.guesses = near_wire
+                event.guess_point = (float(point[0]), float(point[1]))
+                segment, multiplier = classify(*point)
+                event.detected = (segment, multiplier) if multiplier else (0, 0)
+                return accept("unclear")
         event.x, event.y = float(point[0]), float(point[1])
         event.segment, event.multiplier = classify(event.x, event.y)
         self.darts += 1

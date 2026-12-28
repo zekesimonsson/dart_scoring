@@ -466,6 +466,7 @@ def test_tip_only_dart_on_the_double_wire_is_unclear_with_guesses(monkeypatch):
     assert event.kind == "unclear"
     assert event.guesses == [(4, 2), (0, 0)]
     assert event.guess_point == pytest.approx(tuple(tip))
+    assert event.detected is None  # it would not have counted the dart
     assert detector.darts == 0
 
 
@@ -480,9 +481,9 @@ def test_tip_only_position_outside_the_double_ring_seen_by_two_cameras_is_a_dart
     # Neighbouring cameras' lines can be nearly parallel just outside the double
     # ring, so only the tips place it; two cameras agreeing there is no hand
     detector = new_detector()
-    outside = np.array([0.6, 0.81])
+    outside = np.array([0.6, 0.83])  # 4 mm out: closer to the wire it is asked about
     monkeypatch.setattr(detection, "locate", lambda lines: (outside, "spets 1+2"))
-    event = settle(detector, render([(0.6, 0.81, (0, 0), 0.0)]), 1.0)
+    event = settle(detector, render([(0.6, 0.83, (0, 0), 0.0)]), 1.0)
     assert detection.tips_agreeing(event.lines, outside) >= 2
     assert event.kind == "dart"
     assert event.segment == 0                 # outside the double ring: a miss
@@ -543,3 +544,24 @@ def test_a_far_camera_counts_less_in_the_intersection():
     far = detection.BoardLine(3, point + [4 * mm, 0], np.array([0.0, 1.0]), 2.0)
     found, _ = detection.intersect(sharp + [far])
     assert np.linalg.norm(found - point) / mm < 0.5
+
+
+def test_tip_only_dart_close_to_a_wire_is_asked_about(monkeypatch):
+    # T13 placed 0.7 mm outside the treble wire from two cameras' tips alone
+    # (2026-12-28): offered as T13 or 13, T13 first
+    detector = new_detector()
+    tip = np.array([0.603, -0.196])
+    monkeypatch.setattr(detection, "locate", lambda lines: (tip, "spets 1+3"))
+    event = settle(detector, render([(0.603, -0.196, (0, 0), 0.0)]), 1.0)
+    assert event.kind == "unclear"
+    assert event.guesses == [(13, 3), (13, 1)]
+    assert event.detected == (13, 1)  # what it would have scored without asking
+    assert detector.darts == 0
+
+
+def test_tip_only_dart_well_inside_a_bed_is_a_dart(monkeypatch):
+    detector = new_detector()
+    tip = np.array([0.0, -0.8])
+    monkeypatch.setattr(detection, "locate", lambda lines: (tip, "spets 1+3"))
+    event = settle(detector, render([(0.0, -0.8, (0, 0), 0.0)]), 1.0)
+    assert (event.kind, event.segment, event.multiplier) == ("dart", 20, 1)

@@ -168,6 +168,8 @@ def post_event(server: str, event: Event, capture: Path | None = None) -> None:
         path = "/api/unclear"
         body = {"guesses": [{"segment": s, "multiplier": m} for s, m in event.guesses],
                 "x": event.guess_point[0], "y": event.guess_point[1]}
+        if event.detected is not None:
+            body["detected"] = {"segment": event.detected[0], "multiplier": event.detected[1]}
     elif event.kind == "removed":
         path = "/api/unclear/dismiss"
     else:
@@ -192,6 +194,7 @@ def save_event(event: Event, models: dict, number: int) -> Path:
         "lines": [{"camera": line.camera, "point": line.point.tolist(),
                    "direction": line.direction.tolist()} for line in event.lines],
         "guesses": [list(g) for g in event.guesses],
+        "detected": list(event.detected) if event.detected else None,
     }
     (folder / "event.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     # The calibration as it was, so evaluate_captures.py can replay the event

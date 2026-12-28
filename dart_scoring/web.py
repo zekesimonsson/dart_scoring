@@ -16,9 +16,11 @@ POST /api/throw        {"segment": 20, "multiplier": 3}  or  {"x": 0.0, "y": -0.
 POST /api/correct      {"index": 1, "segment": 20, "multiplier": 1}: fix a dart of the
                        turn on display; for a detected dart the right value is saved as
                        truth.json in its capture folder
-POST /api/unclear      {"guesses": [{"segment": 4, "multiplier": 2}, ...], "x", "y", "capture"}:
-                       a dart the detector couldn't place for sure; shown in the state as
-                       "pending" until the player picks a value or something else happens
+POST /api/unclear      {"guesses": [{"segment": 4, "multiplier": 2}, ...], "x", "y", "capture",
+                       "detected": {"segment", "multiplier"}}: a dart the detector couldn't
+                       place for sure, and what it would have scored without asking (absent:
+                       it would not have counted it); shown in the state as "pending" until
+                       the player picks a value or something else happens
 POST /api/unclear/accept   {"index": 0} (one of the guesses) or {"segment", "multiplier"}:
                        register the pending dart; with a capture, saved as its truth.json
 POST /api/unclear/dismiss  drop the pending dart (also sent by the detector for a pulled dart)
@@ -84,7 +86,8 @@ class DartServer(ThreadingHTTPServer):
         state["pending"] = None if self.pending is None else {
             "guesses": [{"segment": d.segment, "multiplier": d.multiplier, "label": d.label}
                         for d in self.pending["guesses"]],
-            "position": self.pending["position"]}
+            "position": self.pending["position"],
+            "detected": None if self.pending["detected"] is None else self.pending["detected"].label}
         return state
 
     def show(self) -> None:
@@ -216,8 +219,11 @@ class DartRequestHandler(BaseHTTPRequestHandler):
         if slot is None:
             return  # game over: nothing to add the dart to
         position = (float(body["x"]), float(body["y"])) if "x" in body and "y" in body else None
+        detected = body.get("detected")
+        if detected is not None:
+            detected = make_dart(int(detected["segment"]), int(detected.get("multiplier", 1)))
         self.server.pending = {"guesses": guesses, "position": position, "capture": capture,
-                               "slot": slot}
+                               "slot": slot, "detected": detected}
         log.info("Osäker pil, gissning %s (%s)", " / ".join(d.label for d in guesses),
                  capture or "utan bilder")
 
@@ -241,7 +247,8 @@ class DartRequestHandler(BaseHTTPRequestHandler):
         self.server.pending = None
         log.info("Osäker pil godkänd som %s (%s)", chosen.label, pending["capture"] or "utan bilder")
         if pending["capture"] is not None:
-            self._write_truth(pending["capture"], chosen, "unclear")
+            detected = pending["detected"].label if pending["detected"] else "unclear"
+            self._write_truth(pending["capture"], chosen, detected)
 
     def _dismiss_unclear(self, _body: dict) -> None:
         self.server.pending = None

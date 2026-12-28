@@ -186,3 +186,14 @@ def test_camera_problems_from_the_detector_are_shown_until_it_restarts(server):
     post(server, "/api/detector/cameras", {"problems": {"3": text}})
     post(server, "/api/detector/restart", {})
     assert get(server, "/api/detector")["problems"] == {}
+
+
+def test_the_question_shows_what_the_detector_would_have_scored(server):
+    (server.capture_dir / UNCLEAR).mkdir()
+    state = post(server, "/api/unclear", {**D4_OR_MISS, "detected": {"segment": 0, "multiplier": 0}})
+    assert state["pending"]["detected"] == "Miss"
+    post(server, "/api/unclear/accept", {"index": 0})
+    truth = json.loads((server.capture_dir / UNCLEAR / "truth.json").read_text())
+    assert (truth["label"], truth["detected"]) == ("D4", "Miss")
+    state = post(server, "/api/unclear", {k: v for k, v in D4_OR_MISS.items() if k != "capture"})
+    assert state["pending"]["detected"] is None  # would not have counted it

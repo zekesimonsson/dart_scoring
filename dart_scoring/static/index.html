@@ -45,6 +45,8 @@
   .pending { background: var(--panel); border: 2px solid var(--gold); border-radius: var(--radius);
     padding: 12px 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .pending .q { font-weight: 700; color: var(--gold); flex: 1; min-width: 180px; }
+  .pending .q small { display: block; color: var(--muted); font-weight: 600; font-size: .85rem; }
+  .pending button .tag { display: block; font-size: .7rem; font-weight: 600; opacity: .8; }
   .pending button { padding: 12px 18px; border-radius: 10px; background: var(--panel-2);
     font-weight: 700; font-size: 1.1rem; }
   .pending button.best { background: var(--green); }
@@ -362,9 +364,14 @@
     const box = $("pending");
     box.classList.toggle("hidden", !s.pending);
     if (!s.pending) return;
-    box.replaceChildren(el("div", "q", "Osäker pil – vad blev det?"));
+    const q = el("div", "q", "Osäker pil – vad blev det?");
+    q.append(el("small", "", s.pending.detected
+      ? `Utan fråga hade det blivit ${s.pending.detected}`
+      : "Utan fråga hade pilen inte räknats (miss vid urdragning)"));
+    box.replaceChildren(q);
     s.pending.guesses.forEach((g, index) => {
       const b = el("button", index === 0 ? "best" : "", g.label);
+      if (g.label === s.pending.detected) b.append(el("span", "tag", "avkänningen"));
       b.onclick = () => { resolving = false; act("/api/unclear/accept", { index }); };
       box.append(b);
     });
