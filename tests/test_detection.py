@@ -241,14 +241,14 @@ def test_a_far_camera_seeing_only_the_top_of_a_dart_does_not_drag_the_tip_off():
 def test_shallow_pair_trusts_the_sharp_camera_tip():
     # A real dart just outside the double ring (175 mm out), seen sharply by a
     # close camera and coarsely by a far one at a 15 degree angle. The far
-    # camera's direction is slightly off, which puts the intersection inside
-    # the ring (D7); the close camera's own tip is right.
+    # camera's direction is slightly off, which put an unweighted intersection
+    # inside the ring (D7); the close camera's own tip is right, and weighting
+    # the lines by sharpness already keeps the intersection outside.
     sharp = BoardLine(1, np.array([-0.6694, 0.7834]), np.array([0.98294, -0.18394]), mm_per_px=0.22)
     coarse = BoardLine(2, np.array([-1.0187, 0.7172]), np.array([-0.99648, -0.08385]), mm_per_px=1.66)
-    assert classify(*intersect([sharp, coarse], detection.TIP_WEIGHT)[0]) == (7, 2)
-    point, method = locate([sharp, coarse])
-    assert point == pytest.approx(sharp.point)
-    assert method == "spets 1"
+    assert classify(*intersect([sharp, coarse], detection.TIP_WEIGHT)[0]) == (0, 0)
+    point, _ = locate([sharp, coarse])
+    assert np.linalg.norm(point - sharp.point) * detection.calibration.BOARD_RADIUS_MM < 1
     assert classify(*point) == (0, 0)
 
 
@@ -531,3 +531,15 @@ def test_idle_refresh_follows_the_empty_board():
     brighter = {c: cv2.add(f, np.full(f.shape, 30, np.uint8)) for c, f in render([]).items()}
     detector._refresh(brighter, 100.0)  # pylint: disable=protected-access
     assert detector.empty is detector.reference
+
+
+def test_a_far_camera_counts_less_in_the_intersection():
+    # Two close cameras agree on the point; a far one (5x coarser) passes
+    # 4 mm beside it at another angle, like a dart seen small and half hidden
+    point = np.array([0.2, 0.44])
+    mm = 1 / detection.calibration.BOARD_RADIUS_MM
+    sharp = [detection.BoardLine(1, point, np.array([0.88, 0.48]) / np.hypot(0.88, 0.48), 0.4),
+             detection.BoardLine(2, point, np.array([-0.96, 0.28]) / np.hypot(0.96, 0.28), 0.4)]
+    far = detection.BoardLine(3, point + [4 * mm, 0], np.array([0.0, 1.0]), 2.0)
+    found, _ = detection.intersect(sharp + [far])
+    assert np.linalg.norm(found - point) / mm < 0.5

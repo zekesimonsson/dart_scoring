@@ -379,13 +379,21 @@ def intersect(lines: list[BoardLine], tip_weight: float = 0.0) -> tuple[np.ndarr
     """
     Least-squares intersection of board lines; returns (point, distance of each line).
 
+    Each line counts in proportion to how sharply its camera sees the board at
+    the dart (mm per pixel, relative to the sharpest): a camera far from the
+    dart sees it small, maybe partly hidden behind another dart, and its line
+    can be a few degrees off. Unweighted, such a line pulled a 17 that two
+    close cameras agreed on across the wire into the 2 (2026-12-28).
+
     With tip_weight > 0 the visible lower dart ends pull the point towards
     them as well, which settles where along nearly parallel lines it lies;
     each end pulls in proportion to how sharply its camera sees the board there.
     """
     normals = np.array([[-line.direction[1], line.direction[0]] for line in lines])
     offsets = np.array([n @ line.point for n, line in zip(normals, lines)])
-    rows, values = [normals], [offsets]
+    sharpest = min(max(line.mm_per_px, 1e-3) for line in lines)
+    weights = np.array([sharpest / max(line.mm_per_px, 1e-3) for line in lines])
+    rows, values = [normals * weights[:, None]], [offsets * weights]
     if tip_weight > 0:
         for line in lines:
             weight = math.sqrt(tip_weight) * TIP_REFERENCE_MM_PER_PX / max(line.mm_per_px, 1e-3)
