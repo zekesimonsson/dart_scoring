@@ -12,7 +12,13 @@ H_reference @ inv(W). The lens parameters stay as they are.
 Every check compares against the reference image, never against the last
 update, so small errors don't add up. An update is only made when the match
 is trustworthy (enough features, small residual) and the board has moved
-noticeably.
+noticeably, but not too far: the board has 20 segments that look alike, so a
+camera knocked out of place can match its reference image one or more
+segments off with a small residual (camera 3, 2026-12-27). A model more than
+MAX_DRIFT_PX from the calibration is refused and reported as `misplaced`:
+the camera has to be aimed back (or recalibrated). Features in the current
+image are searched where both the current and the reference calibration put
+the board, so a camera aimed back is found again.
 """
 
 import copy
@@ -36,6 +42,10 @@ MIN_UPDATE_PX = 1.0     # smaller movements are left alone
 CHECK_RADIUS = 1.0      # movement is measured over the board out to the double ring
 BOARD_EDGE = 1.33       # board radii (451 mm board): outside it nothing turns with the board
 EDGE_MARGIN_PX = 4      # moved board this close to the image edge counts as unknown
+# How far a followed model may move away from the calibration (reference
+# model). The board turning when darts are pulled moves it a few pixels;
+# much more means a camera was knocked, or a match one segment off.
+MAX_DRIFT_PX = 30
 
 
 def reference_dir(calibration_file: Path) -> Path:
@@ -148,6 +158,8 @@ class Result:
     inliers: int = 0
     residual_px: float = 0.0
     reason: str = ""             # why nothing was changed
+    matched: bool = False        # the board was recognized (updated or unchanged)
+    misplaced: bool = False      # the camera points too far from its calibration
 
     def describe(self) -> str:
         if self.reason:
@@ -179,7 +191,8 @@ def follow(entry: dict, camera_id: int, image: np.ndarray, directory: Path) -> R
     reference_model = {**entry, "homography": reference["homography"]}
     orb = cv2.ORB_create(FEATURES)
     kp_ref, des_ref = orb.detectAndCompute(_gray(reference_image), board_region(reference_model, size))
-    kp_now, des_now = orb.detectAndCompute(_gray(image), board_region(entry, size))
+    region = cv2.bitwise_or(board_region(entry, size), board_region(reference_model, size))
+    kp_now, des_now = orb.detectAndCompute(_gray(image), region)
     if des_ref is None or des_now is None:
         return Result(reason="inga detaljer att jämföra")
     matches = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(des_ref, des_now)
@@ -210,9 +223,13 @@ def follow(entry: dict, camera_id: int, image: np.ndarray, directory: Path) -> R
     homography = np.asarray(reference["homography"], dtype=np.float64) @ np.linalg.inv(movement)
     homography /= homography[2, 2]
     updated = {**entry, "homography": homography.tolist()}
+    drift = model_shift(reference_model, updated, size)
+    if drift > MAX_DRIFT_PX:
+        return Result(inliers=count, residual_px=residual, misplaced=True,
+                      reason=f"för långt från kalibreringen ({drift:.0f} px)")
     shift = model_shift(entry, updated, size)
     if shift < MIN_UPDATE_PX:
-        return Result(shift_px=shift, inliers=count, residual_px=residual,
+        return Result(shift_px=shift, inliers=count, residual_px=residual, matched=True,
                       reason=f"oförändrad ({shift:.1f} px)")
 
     if reference.get("points"):
@@ -223,4 +240,4 @@ def follow(entry: dict, camera_id: int, image: np.ndarray, directory: Path) -> R
                              for p, (u, v) in zip(reference["points"], moved)]
     updated["suspects"] = []
     updated["tracked"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    return Result(entry=updated, shift_px=shift, inliers=count, residual_px=residual)
+    return Result(entry=updated, shift_px=shift, inliers=count, residual_px=residual, matched=True)

@@ -106,8 +106,8 @@ def test_the_page_can_see_and_restart_the_detection(tmp_path):
     server = DartServer(("127.0.0.1", 0), Game(["A"]), capture_dir=tmp_path, detector=detector)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        assert get(server, "/api/detector") == {"status": "inactive"}
-        assert post(server, "/api/detector/restart", {}) == {"status": "active"}
+        assert get(server, "/api/detector") == {"status": "inactive", "problems": {}}
+        assert post(server, "/api/detector/restart", {}) == {"status": "active", "problems": {}}
     finally:
         server.shutdown()
         server.server_close()
@@ -120,3 +120,69 @@ def test_caller_clips_are_served_and_names_cannot_leave_the_folder(server):
     for path in ("/sounds/nothing_here.mp3", "/sounds/..%2Fweb.mp3"):
         with pytest.raises(urllib.error.HTTPError):
             urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=3)
+
+
+UNCLEAR = "20261228-194529-029-unclear"
+D4_OR_MISS = {"guesses": [{"segment": 4, "multiplier": 2}, {"segment": 0, "multiplier": 0}],
+              "x": 0.8827, "y": -0.4798, "capture": UNCLEAR}
+
+
+def test_an_unclear_dart_waits_for_the_player_and_saves_the_pick(server):
+    (server.capture_dir / UNCLEAR).mkdir()
+    state = post(server, "/api/unclear", D4_OR_MISS)
+    assert [g["label"] for g in state["pending"]["guesses"]] == ["D4", "Miss"]
+    assert state["turn"] == []
+    state = post(server, "/api/unclear/accept", {"index": 0})
+    assert state["pending"] is None
+    assert state["turn"][0]["label"] == "D4"
+    assert state["players"][0]["remaining"] == 493
+    truth = json.loads((server.capture_dir / UNCLEAR / "truth.json").read_text())
+    assert (truth["label"], truth["detected"]) == ("D4", "unclear")
+
+
+def test_an_unclear_dart_can_get_another_value_or_be_dropped(server):
+    post(server, "/api/unclear", D4_OR_MISS)
+    state = post(server, "/api/unclear/accept", {"segment": 13, "multiplier": 2})
+    assert state["turn"][0]["label"] == "D13"
+    assert state["turn"][0]["position"] is None  # not where the detector saw it
+    post(server, "/api/unclear", D4_OR_MISS)
+    state = post(server, "/api/unclear/dismiss", {})
+    assert state["pending"] is None
+    assert len(state["turn"]) == 1
+
+
+def test_the_unclear_question_stays_through_the_turn_but_not_after_it(server):
+    post(server, "/api/unclear", D4_OR_MISS)
+    state = post(server, "/api/throw", {"x": 0.0, "y": -0.6})  # T20, detected
+    assert state["pending"] is not None
+    state = post(server, "/api/takeout", {})
+    assert state["pending"] is None  # the turn is over: the dart counted as a miss
+    with pytest.raises(urllib.error.HTTPError):
+        post(server, "/api/unclear/accept", {"index": 0})
+
+
+def test_a_dart_entered_by_hand_answers_the_unclear_question(server):
+    post(server, "/api/unclear", D4_OR_MISS)
+    state = post(server, "/api/throw", {"segment": 4, "multiplier": 2})
+    assert state["pending"] is None
+    assert [d["label"] for d in state["turn"]] == ["D4"]
+
+
+def test_an_unclear_dart_after_a_full_turn_belongs_to_the_next_player(server):
+    for _ in range(3):
+        post(server, "/api/throw", {"segment": 20, "multiplier": 1})
+    post(server, "/api/unclear", D4_OR_MISS)
+    state = post(server, "/api/unclear/accept", {"index": 0})
+    assert state["current"] == 1
+    assert state["turn"][0]["label"] == "D4"
+
+
+def test_camera_problems_from_the_detector_are_shown_until_it_restarts(server):
+    text = "Kamera 3 pekar inte som vid kalibreringen"
+    post(server, "/api/detector/cameras", {"problems": {"3": text}})
+    assert get(server, "/api/detector")["problems"] == {"3": text}
+    post(server, "/api/detector/cameras", {"problems": {}})
+    assert get(server, "/api/detector")["problems"] == {}
+    post(server, "/api/detector/cameras", {"problems": {"3": text}})
+    post(server, "/api/detector/restart", {})
+    assert get(server, "/api/detector")["problems"] == {}

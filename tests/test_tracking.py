@@ -177,3 +177,26 @@ def test_pulled_darts_after_the_board_turned_become_a_takeout(tmp_path):
     takeout = detector.check_takeout(turned)
     assert takeout is not None and takeout.kind == "takeout"
     assert detector.darts == 0
+
+
+def test_a_camera_knocked_far_out_of_place_is_reported_not_followed(entry, tmp_path):
+    # Far more than the board turns when darts are pulled (~60 px): like a
+    # match one segment off, or a knocked camera, it must not become the calibration
+    image = moved_view(BACKGROUND[CAMERA], MODELS[CAMERA], rotation(0, 0.12, 0))
+    result = tracking.follow(entry, CAMERA, image, tmp_path)
+    assert result.entry is None
+    assert result.misplaced and not result.matched
+    assert "kalibreringen" in result.reason
+
+
+def test_a_camera_aimed_back_is_found_from_a_wrong_calibration(entry, tmp_path):
+    # The calibration was followed somewhere wrong (far off); the camera now
+    # points as at calibration again: the board is found and the model fixed
+    wrong = tracking.follow(entry, CAMERA, moved_view(BACKGROUND[CAMERA], MODELS[CAMERA],
+                                                       rotation(3)), tmp_path).entry
+    wrong = {**wrong, "homography": (np.asarray(wrong["homography"]) @ rotation(-25)).tolist()}
+    movement = rotation(0.8)
+    result = tracking.follow(wrong, CAMERA, moved_view(BACKGROUND[CAMERA], MODELS[CAMERA], movement),
+                             tmp_path)
+    assert result.matched and result.entry is not None, result.describe()
+    assert board_error_mm(result.entry, movement) < 0.5

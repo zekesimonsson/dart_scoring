@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from dart_scoring import calibration, detection
+from dart_scoring import calibration, detection, scoring
 from dart_scoring.calibration import RINGS, all_labels, reference_point
 from dart_scoring.detection import (
     BoardLine, DartView, Detector, board_mask, dart_axis, find_dart, intersect, locate, orient,
@@ -453,6 +453,27 @@ def test_tip_only_position_outside_the_double_ring_is_unclear():
     event = settle(detector, only_seen_by(1, render([(-0.85, -0.65, (0, 0), 0.0)])), 1.0)
     assert event.kind == "unclear"
     assert detector.darts == 0
+    assert event.guesses == []  # well outside the double ring: nothing to offer
+
+
+def test_tip_only_dart_on_the_double_wire_is_unclear_with_guesses(monkeypatch):
+    # Seen by one camera only, its tip just outside the double ring's outer
+    # wire (D4 on 2026-12-28): offered as D4 or a miss, D4 first
+    detector = new_detector()
+    tip = np.array([0.8827, -0.4798])
+    monkeypatch.setattr(detection, "locate", lambda lines: (tip, "spets 1"))
+    event = settle(detector, only_seen_by(1, render([(0.88, -0.47, (0, 0), 0.0)])), 1.0)
+    assert event.kind == "unclear"
+    assert event.guesses == [(4, 2), (0, 0)]
+    assert event.guess_point == pytest.approx(tuple(tip))
+    assert detector.darts == 0
+
+
+def test_guesses_cover_the_beds_within_a_few_millimetres():
+    assert detection.guesses(np.array([0.0, -0.6])) == [(20, 3)]       # middle of the treble
+    edge = (scoring.TRIPLE_OUTER + 1 / detection.calibration.BOARD_RADIUS_MM)
+    assert set(detection.guesses(np.array([0.0, -edge]))) == {(20, 1), (20, 3)}
+    assert detection.guesses(np.array([0.0, -1.06])) == []                # only misses
 
 
 def test_tip_only_position_outside_the_double_ring_seen_by_two_cameras_is_a_dart(monkeypatch):

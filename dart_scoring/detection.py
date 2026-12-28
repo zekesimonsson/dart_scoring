@@ -98,6 +98,13 @@ MAX_RADIUS = 1.35         # the edge of the board (451 mm); a dart further out c
 # double ring, where the lines from neighbouring cameras are nearly parallel).
 MAX_TIP_ONLY_RADIUS = 1.0
 TIP_AGREE_MM = 5
+# An unclear dart that was still located (e.g. seen by one camera only, just
+# outside the double ring) is offered to the player as a guess: the bed it
+# landed in plus the beds within GUESS_MM of it, since a single camera can't
+# tell how deep the hidden point is and puts the tip a few mm too far out.
+# Only offered when one of them scores; a hand at the edge is all misses.
+GUESS_MM = 3
+MAX_GUESSES = 3
 # A dart found this soon after the previous one and this close to it is the
 # same dart still settling (it wobbles after impact), not a new throw
 DUPLICATE_SECONDS = 1.5
@@ -455,6 +462,39 @@ def _spread(lines: list[BoardLine]) -> float:
     return max(_angle(a, b) for i, a in enumerate(lines) for b in lines[i + 1:])
 
 
+def label(segment: int, multiplier: int) -> str:
+    """Short label like the scoreboard's: T20, D16, 25, Bull, Miss."""
+    if segment == 0 or multiplier == 0:
+        return "Miss"
+    if segment == 25:
+        return "Bull" if multiplier == 2 else "25"
+    return {1: "", 2: "D", 3: "T"}[multiplier] + str(segment)
+
+
+def guesses(point: np.ndarray) -> list[tuple[int, int]]:
+    """
+    Beds a dart located at `point` (normalized) may be in: the one there,
+    then those within GUESS_MM radially (inward first) or sideways, scoring
+    beds before a miss (the located tip tends to be too far out). Empty when
+    none of them scores.
+    """
+    radius = float(np.linalg.norm(point))
+    outward = point / radius if radius > 1e-9 else np.array([0.0, -1.0])
+    sideways = np.array([-outward[1], outward[0]])
+    step = GUESS_MM / calibration.BOARD_RADIUS_MM
+    found = []
+    for offset in (0 * outward, -step * outward, step * outward, step * sideways, -step * sideways):
+        bed = classify(*(point + offset))
+        if bed[1] == 0:
+            bed = (0, 0)
+        if bed not in found:
+            found.append(bed)
+    if all(bed == (0, 0) for bed in found):
+        return []
+    found.sort(key=lambda bed: bed == (0, 0))
+    return found[:MAX_GUESSES]
+
+
 @dataclass
 class Event:
     """Something the detector found: a dart, a takeout, or an unclear change."""
@@ -470,14 +510,19 @@ class Event:
     changed: dict = field(default_factory=dict)  # camera id -> changed pixel count
     before: dict = field(default_factory=dict)  # camera id -> colour frame (reference)
     after: dict = field(default_factory=dict)   # camera id -> colour frame (now)
+    # For an unclear dart that was still located: (segment, multiplier) the
+    # player can pick from, most likely first, and where it was seen
+    guesses: list = field(default_factory=list)
+    guess_point: tuple | None = None
 
     def describe(self) -> str:
         """Short human-readable summary."""
         if self.kind != "dart":
-            return f"{self.kind} (ändrade pixlar {self.changed})"
-        name = {0: "miss", 1: "", 2: "D", 3: "T"}[self.multiplier]
-        score = "Bull" if (self.segment, self.multiplier) == (25, 2) else \
-            "25" if self.segment == 25 else "Miss" if self.segment == 0 else f"{name}{self.segment}"
+            text = f"{self.kind} (ändrade pixlar {self.changed})"
+            if self.guesses:
+                text += f", gissning {' / '.join(label(*g) for g in self.guesses)}"
+            return text
+        score = label(self.segment, self.multiplier)
         return (f"pil {score} vid ({self.x:+.3f}, {self.y:+.3f}), {self.method}, "
                 f"kameror {sorted(self.views)}")
 
@@ -676,6 +721,9 @@ class Detector:
             return accept("unclear")  # nothing sticks out there
         if (method.startswith("spets") and radius > MAX_TIP_ONLY_RADIUS
                 and tips_agreeing(lines, point) < 2):
+            event.guesses = guesses(point)
+            if event.guesses:
+                event.guess_point = (float(point[0]), float(point[1]))
             return accept("unclear")
         now = self.last_event_time
         if (self.last_dart is not None and now - self.last_dart[0] < DUPLICATE_SECONDS

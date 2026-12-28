@@ -236,3 +236,17 @@ def test_correct_rejects_a_missing_dart():
     game.throw(20, 1)
     with pytest.raises(ValueError):
         game.correct(1, 20, 1)
+
+
+def test_slot_names_the_turn_the_next_dart_belongs_to():
+    game = Game(["A", "B"])
+    assert game.slot() == (0, 0)
+    game.throw(20, 1)
+    game.throw(20, 1)
+    assert game.slot() == (0, 0)      # same turn
+    game.throw(20, 1)
+    assert game.slot() == (1, 0)      # turn over: B's first turn is next
+    game.throw(5, 1)
+    assert game.slot() == (1, 0)
+    game.takeout()
+    assert game.slot() == (0, 3)

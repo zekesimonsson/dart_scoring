@@ -113,6 +113,19 @@ class TurnGame:
         """True when the current player has no darts left this turn."""
         return self.finished or self.turn_ended or len(self.turn) >= DARTS_PER_TURN
 
+    def slot(self) -> tuple[int, int] | None:
+        """
+        The turn the next dart thrown belongs to, as (player index, that
+        player's darts thrown before the turn); None when the game is over.
+        Stays the same while darts are added to a turn and changes when it ends.
+        """
+        if self.finished:
+            return None
+        if self.turn_over:
+            index = self._next_player()
+            return index, self.players[index].darts_thrown
+        return self.current, self.players[self.current].darts_thrown - len(self.turn)
+
     # --- actions -----------------------------------------------------------
 
     def throw(self, segment: int, multiplier: int, capture: str | None = None,
