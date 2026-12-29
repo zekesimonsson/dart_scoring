@@ -286,6 +286,19 @@ def test_locate_drops_a_line_that_misses():
     assert method == "skärning 1+2"
 
 
+def test_locate_prefers_cameras_that_see_the_tip():
+    # 20261229-201817-004: a single 20 whose tip camera 3 couldn't see behind a
+    # D20; its line (fitted to the upper half) and camera 2's met in the treble.
+    lines = [
+        BoardLine(1, np.array([0.0332, -0.6336]), np.array([-0.6079, -0.7940]), mm_per_px=1.021),
+        BoardLine(2, np.array([0.0008, -0.6651]), np.array([0.6875, -0.7261]), mm_per_px=1.112),
+        BoardLine(3, np.array([0.0745, -0.3552]), np.array([0.1317, 0.9913]), mm_per_px=0.439),
+    ]
+    point, method = locate(lines)
+    assert method == "skärning 1+2"
+    assert classify(*point) == (20, 1)
+
+
 def test_locate_falls_back_to_tips_for_parallel_lines():
     lines = [line_through(1, (0.1, 0.1), 0), line_through(2, (0.12, 0.1), 3)]
     point, method = locate(lines)

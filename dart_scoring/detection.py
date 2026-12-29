@@ -88,6 +88,12 @@ TIP_REFERENCE_MM_PER_PX = 0.5
 # invisible against the board.
 SHARP_TIP_ANGLE = 20      # degrees
 SHARP_TIP_RATIO = 3
+# When the lines don't all agree and pairs are tried, pairs of cameras that see
+# the tip are preferred over pairs with a camera whose visible lower dart end
+# is more than this far up the shaft from the pair's point (tip hidden behind
+# another dart; its line was fitted to the upper part only). A 20 hidden that
+# way from camera 3 behind a D20 became T20 with it (2026-12-29).
+HIDDEN_TIP_MM = 15
 MAX_RADIUS = 1.35         # the edge of the board (451 mm); a dart further out can't stick
 # A position from visible tips alone (no line intersection) outside the double
 # ring is not trusted: a hand or arm at the edge of a camera's view looks like
@@ -439,7 +445,8 @@ def locate(lines: list[BoardLine]) -> tuple[np.ndarray, str]:
              if _angle(a, b) >= MIN_LINE_ANGLE]
     if pairs:
         candidates = [(intersect(pair, TIP_WEIGHT)[0], pair) for pair in pairs]
-        point, pair = min(candidates, key=lambda c: np.linalg.norm(c[0] - tips))
+        seeing = [c for c in candidates if not any(_tip_hidden(line, c[0]) for line in c[1])]
+        point, pair = min(seeing or candidates, key=lambda c: np.linalg.norm(c[0] - tips))
         if np.linalg.norm(point - tips) * calibration.BOARD_RADIUS_MM <= MAX_TIP_OFFSET_MM:
             sharp, coarse = sorted(pair, key=lambda line: line.mm_per_px)
             if (_angle(*pair) < SHARP_TIP_ANGLE
@@ -469,6 +476,16 @@ def tips_agreeing(lines: list[BoardLine], point: np.ndarray) -> int:
     """How many cameras see their visible dart tip within TIP_AGREE_MM of `point`."""
     return sum(np.linalg.norm(line.point - point) * calibration.BOARD_RADIUS_MM <= TIP_AGREE_MM
                for line in lines)
+
+
+def _tip_hidden(line: BoardLine, point: np.ndarray) -> bool:
+    """
+    Whether the camera's visible lower dart end lies far up the shaft from
+    `point`: the tip is hidden (usually behind another dart), and the line was
+    fitted to the upper part of the dart only, which can be a few degrees off.
+    """
+    behind = float((line.point - point) @ line.direction) * calibration.BOARD_RADIUS_MM
+    return behind > HIDDEN_TIP_MM
 
 
 def _spread(lines: list[BoardLine]) -> float:
