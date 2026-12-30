@@ -116,6 +116,11 @@ MAX_GUESSES = 3
 # calibration, ~0.7 mm. Within WIRE_GUESS_MM of a wire it is asked about too
 # (T13 scored as 13, 0.7 mm outside the treble wire, 2026-12-28).
 WIRE_GUESS_MM = 1.5
+# An intersection within WIRE_GUESS_MM of a wire is asked about as well when
+# the camera lines disagree: one passes further than LINE_DISAGREE_MM from the
+# point (a 20 on the 20/5 wire, where camera 3 saw it in a cluster of darts,
+# scored 5: cameras 1 and 2 met in the 20, 2026-12-30).
+LINE_DISAGREE_MM = 2.5
 # A dart found this soon after the previous one and this close to it is the
 # same dart still settling (it wobbles after impact), not a new throw
 DUPLICATE_SECONDS = 1.5
@@ -478,6 +483,12 @@ def tips_agreeing(lines: list[BoardLine], point: np.ndarray) -> int:
                for line in lines)
 
 
+def line_spread_mm(lines: list[BoardLine], point: np.ndarray) -> float:
+    """How far (mm) the camera line furthest from `point` passes from it."""
+    return max(abs(float(np.array([-line.direction[1], line.direction[0]]) @ (point - line.point)))
+               for line in lines) * calibration.BOARD_RADIUS_MM
+
+
 def _tip_hidden(line: BoardLine, point: np.ndarray) -> bool:
     """
     Whether the camera's visible lower dart end lies far up the shaft from
@@ -764,7 +775,7 @@ class Detector:
                 < DUPLICATE_MM):
             return accept("duplicate")
         self.last_dart = (now, point)
-        if method.startswith("spets"):
+        if method.startswith("spets") or line_spread_mm(lines, point) > LINE_DISAGREE_MM:
             near_wire = guesses(point, WIRE_GUESS_MM)
             if len(near_wire) > 1:
                 event.guesses = near_wire

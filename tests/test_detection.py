@@ -11,7 +11,8 @@ import pytest
 from dart_scoring import calibration, detection, scoring
 from dart_scoring.calibration import RINGS, all_labels, reference_point
 from dart_scoring.detection import (
-    BoardLine, DartView, Detector, board_mask, dart_axis, find_dart, intersect, locate, orient,
+    BoardLine, DartView, Detector, board_mask, dart_axis, find_dart, intersect, line_spread_mm, locate,
+    orient,
 )
 from dart_scoring.scoring import classify
 
@@ -297,6 +298,12 @@ def test_locate_prefers_cameras_that_see_the_tip():
     point, method = locate(lines)
     assert method == "skärning 1+2"
     assert classify(*point) == (20, 1)
+
+
+def test_line_spread_is_the_furthest_line_from_the_point():
+    target = np.array([0.2, -0.3])
+    lines = [line_through(1, target, 10), line_through(2, target + [0, 0.01], 0)]
+    assert line_spread_mm(lines, target) == pytest.approx(0.01 * calibration.BOARD_RADIUS_MM)
 
 
 def test_locate_falls_back_to_tips_for_parallel_lines():
